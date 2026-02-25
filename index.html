@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1">
 <title>Voyage</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -11,7 +11,10 @@
     overflow: hidden;
     width: 100vw;
     height: 100vh;
-    cursor: none;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
   canvas { display: block; }
   #overlay {
@@ -21,6 +24,18 @@
     pointer-events: none;
     z-index: 10;
     background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.45) 100%);
+    transition: background 3s ease;
+  }
+
+  /* Warm color overlay for sleep mode */
+  #warm-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 11;
+    background: rgba(255, 147, 41, 0);
+    transition: background 5s ease;
   }
 
   /* Speed control */
@@ -81,27 +96,111 @@
     border: 1px solid rgba(120,130,180,0.3);
     cursor: pointer;
   }
+
+  /* Sleep mode button */
+  #sleep-btn {
+    position: fixed;
+    bottom: 24px;
+    left: 24px;
+    z-index: 30;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 1px solid rgba(160,170,210,0.12);
+    background: rgba(10,10,30,0.3);
+    color: rgba(160,170,210,0.35);
+    font-size: 20px;
+    line-height: 48px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.5;
+    transition: opacity 0.8s ease, border-color 0.8s ease, color 0.8s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #sleep-btn.active {
+    border-color: rgba(255,200,130,0.25);
+    color: rgba(255,200,130,0.6);
+    opacity: 0.7;
+  }
+
+  /* Breathing guide */
+  #breathing-guide {
+    position: fixed;
+    bottom: 90px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 3s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  #breathing-guide .ring {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(255,200,130,0.0);
+    transition: transform 1.5s cubic-bezier(0.4,0,0.2,1), border-color 1s ease;
+  }
+  #breathing-guide .label {
+    font-family: 'Courier New', monospace;
+    font-size: 0.5rem;
+    color: rgba(255,200,130,0.0);
+    text-align: center;
+    margin-top: 8px;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    transition: color 1s ease;
+  }
+
+  /* Mobile overrides */
+  @media (max-width: 768px), (pointer: coarse) {
+    #speed-ctrl {
+      bottom: 20px;
+      right: 20px;
+      opacity: 0.12;
+    }
+    #speed-slider { width: 100px; height: 4px; }
+    #speed-slider::-webkit-slider-thumb { width: 20px; height: 20px; }
+    #speed-slider::-moz-range-thumb { width: 20px; height: 20px; }
+  }
 </style>
 </head>
 <body>
 <div id="overlay"></div>
+<div id="warm-overlay"></div>
 <div id="speed-ctrl">
-  <label id="speed-label">1.0×</label>
+  <label id="speed-label">1.0x</label>
   <input type="range" id="speed-slider" min="0.1" max="4" step="0.1" value="1">
+</div>
+<button id="sleep-btn" aria-label="Sleep mode">&#9790;</button>
+<div id="breathing-guide">
+  <div class="ring"></div>
+  <div class="label"></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ==========================================
-//  VOYAGE — Full galaxy journey
+//  VOYAGE — Full galaxy journey + Sleep Mode
 // ==========================================
+
+// ==========================================
+//  MOBILE DETECTION & PERFORMANCE
+// ==========================================
+const isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x000008, 0.00008);
 
-const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.1, 20000);
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const camera = new THREE.PerspectiveCamera(
+  isMobile ? 72 : 78,
+  window.innerWidth / window.innerHeight, 0.1, 20000
+);
+const renderer = new THREE.WebGLRenderer({ antialias: !isMobile });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.85;
 document.body.prepend(renderer.domElement);
@@ -127,13 +226,15 @@ function makeCanvasTex(size, drawFn) {
 }
 
 // ==========================================
-//  STARFIELD — 3 layers
+//  STARFIELD — 4 layers (reduced on mobile)
 // ==========================================
+const starMult = isMobile ? 0.5 : 1;
 function createStars(count, spread, size, hue) {
+  const n = Math.floor(count * starMult);
   const geo = new THREE.BufferGeometry();
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
+  const pos = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
     pos[i*3]   = (Math.random()-0.5)*spread;
     pos[i*3+1] = (Math.random()-0.5)*spread;
     pos[i*3+2] = (Math.random()-0.5)*spread;
@@ -148,12 +249,13 @@ function createStars(count, spread, size, hue) {
   });
   return new THREE.Points(geo, mat);
 }
-[
+const starLayers = [
   createStars(12000, 10000, 1.0, 0.6),
   createStars(5000,  12000, 2.0, 0.55),
   createStars(2000,  8000,  3.5, 0.7),
   createStars(800,   6000,  5.0, 0.8),
-].forEach(s => scene.add(s));
+];
+starLayers.forEach(s => scene.add(s));
 
 // ==========================================
 //  NEBULA SPRITE FACTORY
@@ -178,6 +280,8 @@ function makeNebulaSprite(x, y, z, scale, color, opacity) {
   const s = new THREE.Sprite(mat);
   s.position.set(x,y,z);
   s.scale.set(scale,scale,1);
+  s.userData.isNebula = true;
+  s.userData.baseOpacity = opacity;
   return s;
 }
 
@@ -207,7 +311,8 @@ function makePlanetTex(baseColor, bands, variation, hasStorms) {
 //  RING FACTORY
 // ==========================================
 function makeRings(parent, radius, color, innerMult, outerMult, tiltX) {
-  const geo = new THREE.RingGeometry(radius*innerMult, radius*outerMult, 128);
+  const segs = isMobile ? 64 : 128;
+  const geo = new THREE.RingGeometry(radius*innerMult, radius*outerMult, segs);
   const tex = makeCanvasTex(512, (ctx) => {
     const rc = new THREE.Color(color);
     for(let x=0;x<512;x++){
@@ -246,9 +351,168 @@ function makeAtmosphere(parent, radius, color, scale) {
 }
 
 // ==========================================
+//  SPACESHIP — Procedural modern fighter
+// ==========================================
+function buildSpaceship() {
+  const ship = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x3a4555, emissive: 0x0a1020, emissiveIntensity: 0.4,
+    metalness: 0.75, roughness: 0.25
+  });
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: 0x2d3a4a, emissive: 0x060e18, emissiveIntensity: 0.3,
+    metalness: 0.65, roughness: 0.35
+  });
+
+  // Nose cone
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.8, 6), bodyMat);
+  nose.rotation.x = -Math.PI / 2;
+  nose.position.z = -2.2;
+  ship.add(nose);
+
+  // Main body
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.3, 2.4), bodyMat);
+  body.position.z = -0.6;
+  ship.add(body);
+
+  // Wings using triangular geometry
+  for (let side of [-1, 1]) {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.lineTo(side * 2.2, 0.3);
+    shape.lineTo(side * 1.8, 0.5);
+    shape.lineTo(side * 0.3, 0.1);
+    shape.lineTo(0, 0);
+    const wingGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false });
+    const wing = new THREE.Mesh(wingGeo, wingMat);
+    wing.position.set(0, -0.08, 0.1);
+    wing.rotation.x = side > 0 ? -0.04 : 0.04;
+    ship.add(wing);
+  }
+
+  // Engine nacelles
+  for (let side of [-1, 1]) {
+    const nacelle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.18, 0.9, 8),
+      new THREE.MeshStandardMaterial({ color: 0x222833, metalness: 0.85, roughness: 0.15 })
+    );
+    nacelle.rotation.x = Math.PI / 2;
+    nacelle.position.set(side * 0.55, -0.04, 0.7);
+    ship.add(nacelle);
+
+    // Engine glow sprite
+    const glowTex = makeCanvasTex(64, (ctx, sz) => {
+      const g = ctx.createRadialGradient(sz/2, sz/2, 0, sz/2, sz/2, sz/2);
+      g.addColorStop(0, 'rgba(180,210,255,0.9)');
+      g.addColorStop(0.25, 'rgba(100,160,255,0.4)');
+      g.addColorStop(0.6, 'rgba(60,100,200,0.1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, sz, sz);
+    });
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    glow.scale.set(0.5, 0.5, 1);
+    glow.position.set(side * 0.55, -0.04, 1.2);
+    glow.userData.engineGlow = true;
+    ship.add(glow);
+  }
+
+  // Cockpit canopy
+  const canopyMat = new THREE.MeshStandardMaterial({
+    color: 0x99bbdd, emissive: 0x1a3050, emissiveIntensity: 0.5,
+    transparent: true, opacity: 0.45, metalness: 0.2, roughness: 0.1
+  });
+  const canopy = new THREE.Mesh(
+    new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    canopyMat
+  );
+  canopy.position.set(0, 0.18, -1.3);
+  canopy.rotation.x = -0.15;
+  ship.add(canopy);
+
+  // Small running lights
+  for (let side of [-1, 1]) {
+    const lightTex = makeCanvasTex(32, (ctx, sz) => {
+      const g = ctx.createRadialGradient(sz/2, sz/2, 0, sz/2, sz/2, sz/2);
+      g.addColorStop(0, side > 0 ? 'rgba(255,80,80,0.8)' : 'rgba(80,255,80,0.8)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, sz, sz);
+    });
+    const light = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: lightTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    light.scale.set(0.15, 0.15, 1);
+    light.position.set(side * 1.8, 0.05, 0.35);
+    ship.add(light);
+  }
+
+  ship.scale.set(1.6, 1.6, 1.6);
+  return ship;
+}
+
+const spaceship = buildSpaceship();
+scene.add(spaceship);
+
+// Ship target position for smooth lerp
+let shipTargetX = 0, shipTargetY = -6, shipTargetZ = -30;
+let shipCurrentX = 0, shipCurrentY = -6, shipCurrentZ = -30;
+
+// ==========================================
+//  ENGINE TRAIL PARTICLES
+// ==========================================
+function createEngineTrail(count) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const lifetimes = [];
+  for (let i = 0; i < count; i++) {
+    lifetimes.push({ life: Math.random() * 80, maxLife: 40 + Math.random() * 50,
+      vx: (Math.random() - 0.5) * 0.015, vy: (Math.random() - 0.5) * 0.015,
+      vz: 0.04 + Math.random() * 0.06 });
+    sizes[i] = 0;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({
+    size: isMobile ? 1.0 : 0.7, color: 0x8ab4ff,
+    transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending,
+    depthWrite: false, sizeAttenuation: true
+  });
+  const mesh = new THREE.Points(geo, mat);
+  mesh.frustumCulled = false;
+  return { mesh, lifetimes, geo };
+}
+
+const trailCount = isMobile ? 30 : 50;
+const trailLeft = createEngineTrail(trailCount);
+const trailRight = createEngineTrail(trailCount);
+scene.add(trailLeft.mesh);
+scene.add(trailRight.mesh);
+
+function updateTrail(trail, emitX, emitY, emitZ) {
+  const pos = trail.geo.attributes.position.array;
+  for (let i = 0; i < trail.lifetimes.length; i++) {
+    const p = trail.lifetimes[i];
+    p.life++;
+    if (p.life >= p.maxLife) {
+      pos[i*3]   = emitX + (Math.random()-0.5)*0.2;
+      pos[i*3+1] = emitY + (Math.random()-0.5)*0.2;
+      pos[i*3+2] = emitZ;
+      p.life = 0;
+      p.maxLife = 40 + Math.random() * 50;
+    } else {
+      pos[i*3]   += p.vx;
+      pos[i*3+1] += p.vy;
+      pos[i*3+2] += p.vz;
+    }
+  }
+  trail.geo.attributes.position.needsUpdate = true;
+}
+
+// ==========================================
 //  CELESTIAL BODY DEFINITIONS
 // ==========================================
-// The full journey spans Z from 0 to -TOTAL_DEPTH
 const TOTAL_DEPTH = 32000;
 const BASE_SPEED = 0.69;
 let speedMultiplier = 1.0;
@@ -259,7 +523,7 @@ const speedLabel = document.getElementById('speed-label');
 speedSlider.addEventListener('input', () => {
   speedMultiplier = parseFloat(speedSlider.value);
   TRAVEL_SPEED = BASE_SPEED * speedMultiplier;
-  speedLabel.textContent = speedMultiplier.toFixed(1) + '×';
+  speedLabel.textContent = speedMultiplier.toFixed(1) + 'x';
 });
 
 const bodies = [];
@@ -267,10 +531,11 @@ const allGroups = [];
 
 // Helper: build planet
 function addPlanet(def) {
+  const segs = isMobile ? [32, 24] : [64, 48];
   const g = new THREE.Group();
   g.position.set(def.x, def.y, def.z);
 
-  const geo = new THREE.SphereGeometry(def.radius, 64, 48);
+  const geo = new THREE.SphereGeometry(def.radius, segs[0], segs[1]);
   const tex = makePlanetTex(def.color, def.bands||8, def.variation||0.5, def.storms||false);
   const mat = new THREE.MeshStandardMaterial({ map:tex, emissive:def.emissive||0x000000, emissiveIntensity:0.3, roughness:0.75, metalness:0.1 });
   const mesh = new THREE.Mesh(geo, mat);
@@ -288,17 +553,18 @@ function addPlanet(def) {
 
 // Helper: build black hole
 function addBlackHole(def) {
+  const segs = isMobile ? [32, 24] : [64, 48];
+  const ringSegs = isMobile ? 64 : 128;
   const g = new THREE.Group();
   g.position.set(def.x, def.y, def.z);
 
-  const geo = new THREE.SphereGeometry(def.radius, 64, 48);
+  const geo = new THREE.SphereGeometry(def.radius, segs[0], segs[1]);
   const mat = new THREE.MeshBasicMaterial({ color:0x020208 });
   const mesh = new THREE.Mesh(geo, mat);
   g.add(mesh);
 
-  // Accretion disks
   for(let i=0;i<4;i++){
-    const dg = new THREE.RingGeometry(def.radius*(1.3+i*0.6), def.radius*(2.0+i*0.7), 128);
+    const dg = new THREE.RingGeometry(def.radius*(1.3+i*0.6), def.radius*(2.0+i*0.7), ringSegs);
     const dm = new THREE.MeshBasicMaterial({
       color: hsl(def.hue||0.75, 0.8, 0.25-i*0.04),
       transparent:true, opacity:0.18-i*0.03,
@@ -310,7 +576,6 @@ function addBlackHole(def) {
     g.add(disk);
   }
 
-  // Event horizon glow
   makeAtmosphere(g, def.radius, def.glowColor||'rgba(120,60,220,1)', 5);
 
   const light = new THREE.PointLight(hsl(def.hue||0.75,0.7,0.3), 3, 600);
@@ -326,12 +591,12 @@ function addStar(def) {
   const g = new THREE.Group();
   g.position.set(def.x, def.y, def.z);
 
-  const geo = new THREE.SphereGeometry(def.radius, 48, 32);
+  const segs = isMobile ? [24, 16] : [48, 32];
+  const geo = new THREE.SphereGeometry(def.radius, segs[0], segs[1]);
   const mat = new THREE.MeshBasicMaterial({ color: def.color });
   const mesh = new THREE.Mesh(geo, mat);
   g.add(mesh);
 
-  // Glow layers
   for(let i=0;i<3;i++){
     const glowTex = makeCanvasTex(128, (ctx,sz)=>{
       const gg = ctx.createRadialGradient(sz/2,sz/2,0,sz/2,sz/2,sz/2);
@@ -357,10 +622,11 @@ function addStar(def) {
 
 // Helper: dense star cluster
 function addStarCluster(x, y, z, count, spread, hue) {
+  const n = isMobile ? Math.floor(count * 0.5) : count;
   const geo = new THREE.BufferGeometry();
-  const pos = new Float32Array(count*3);
-  const col = new Float32Array(count*3);
-  for(let i=0;i<count;i++){
+  const pos = new Float32Array(n*3);
+  const col = new Float32Array(n*3);
+  for(let i=0;i<n;i++){
     const r = Math.pow(Math.random(),0.5)*spread;
     const theta = Math.random()*Math.PI*2;
     const phi = Math.acos(2*Math.random()-1);
@@ -391,7 +657,6 @@ function addPulsar(def) {
   const mesh = new THREE.Mesh(geo, mat);
   g.add(mesh);
 
-  // Polar jets
   for(let sign of [-1, 1]){
     const jetGeo = new THREE.CylinderGeometry(1, def.radius*0.6, def.radius*8, 16, 1, true);
     const jetMat = new THREE.MeshBasicMaterial({ color:hsl(def.hue||0.6,0.8,0.5), transparent:true, opacity:0.12, blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide });
@@ -448,86 +713,59 @@ function addBinary(def) {
 
 // -- SECTION 1: Inner Solar System (z: -500 to -3000)
 addPlanet({ x:220, y:-40, z:-600, radius:42, color:0x2255aa, emissive:0x112244, bands:6, variation:0.4, atmColor:'rgba(60,140,230,1)', rotSpeed:0.002 });
-
 addPlanet({ x:-280, y:70, z:-1400, radius:32, color:0xbb4422, emissive:0x331108, bands:5, variation:0.35, atmColor:'rgba(200,100,60,1)', rotSpeed:0.0018 });
-
 addPlanet({ x:380, y:-90, z:-2400, radius:120, color:0xcc9960, emissive:0x332211, bands:14, variation:0.6, storms:true, atmColor:'rgba(210,170,100,1)', atmScale:3.0, rotSpeed:0.004 });
 
 // -- SECTION 2: Ringed Giants (z: -3000 to -5500)
 addPlanet({ x:-320, y:40, z:-3500, radius:105, color:0xddcc88, emissive:0x332b11, bands:12, variation:0.5, atmColor:'rgba(220,200,140,1)', rings:true, ringColor:0xddcc88, ringInner:1.3, ringOuter:2.3, ringTilt:1.2, rotSpeed:0.003 });
-
 addStar({ x:500, y:200, z:-4200, radius:30, color:0xff6633, glowColor:'rgba(255,120,50,0.35)', glowColor2:'rgba(255,80,20,0.08)', intensity:2, lightRange:600 });
-
 addPlanet({ x:300, y:-70, z:-5000, radius:65, color:0x3355bb, emissive:0x111833, bands:8, variation:0.45, atmColor:'rgba(50,100,210,1)', rotSpeed:0.0015 });
 
 // -- SECTION 3: First star cluster & nebula zone (z: -5500 to -9000)
 addStarCluster(-150, 80, -6000, 600, 250, 0.55);
-
 addPlanet({ x:-400, y:120, z:-6800, radius:85, color:0x775588, emissive:0x221133, bands:10, variation:0.55, atmColor:'rgba(160,90,190,1)', rings:true, ringColor:0x9977aa, ringInner:1.5, ringOuter:2.5, ringTilt:1.0, rotSpeed:0.002 });
-
 addPulsar({ x:200, y:-50, z:-7600, radius:15, hue:0.58 });
-
 addPlanet({ x:-250, y:-80, z:-8500, radius:55, color:0x44aa77, emissive:0x113322, bands:7, variation:0.4, atmColor:'rgba(70,180,130,1)', rotSpeed:0.0025 });
 
 // -- SECTION 4: First Black Hole (z: -9000 to -11000)
 addBlackHole({ x:100, y:30, z:-9800, radius:50, hue:0.75, glowColor:'rgba(130,60,230,1)' });
-
 addPlanet({ x:-350, y:100, z:-10600, radius:40, color:0x994455, emissive:0x331122, bands:6, variation:0.5, atmColor:'rgba(180,80,100,1)', rotSpeed:0.003 });
 
 // -- SECTION 5: Binary system & exotic zone (z: -11000 to -14000)
 addBinary({ x:0, y:0, z:-11500, radii:[28,20], colors:[0xffaa44, 0x4488ff], orbitRadius:80, orbitSpeed:0.003 });
-
 addPlanet({ x:400, y:-60, z:-12300, radius:95, color:0xaa8833, emissive:0x332200, bands:16, variation:0.65, storms:true, atmColor:'rgba(200,160,80,1)', rings:true, ringColor:0xccaa55, rings2:true, ring2Color:0x887744, ring2Inner:2.5, ring2Outer:3.2, ring2Tilt:0.6, ringTilt:1.3, rotSpeed:0.0035 });
-
 addStarCluster(250, -100, -13000, 400, 180, 0.08);
-
 addPlanet({ x:-300, y:60, z:-13800, radius:48, color:0x336699, emissive:0x112233, bands:9, variation:0.4, atmColor:'rgba(60,120,180,1)', rotSpeed:0.002 });
 
 // -- SECTION 6: Red giant & dense nebula (z: -14000 to -17500)
 addStar({ x:-200, y:-30, z:-14800, radius:80, color:0xff3311, glowColor:'rgba(255,80,30,0.3)', glowColor2:'rgba(255,40,10,0.06)', intensity:3, lightRange:1000 });
-
 addPlanet({ x:350, y:80, z:-15600, radius:35, color:0x556688, emissive:0x112233, bands:5, variation:0.35, atmColor:'rgba(100,120,160,1)', rotSpeed:0.002 });
-
 addPulsar({ x:-150, y:100, z:-16400, radius:12, hue:0.45 });
-
 addPlanet({ x:250, y:-100, z:-17200, radius:70, color:0x668844, emissive:0x223311, bands:11, variation:0.5, storms:true, atmColor:'rgba(120,160,80,1)', rings:true, ringColor:0x88aa66, ringTilt:1.4, rotSpeed:0.003 });
 
 // -- SECTION 7: Massive black hole crossing (z: -17500 to -20000)
 addBlackHole({ x:-80, y:-20, z:-18500, radius:90, hue:0.0, glowColor:'rgba(220,80,40,1)' });
-
 addStarCluster(300, 150, -19200, 500, 200, 0.65);
-
 addPlanet({ x:-380, y:50, z:-19800, radius:58, color:0xaa55aa, emissive:0x331133, bands:8, variation:0.5, atmColor:'rgba(180,100,200,1)', rotSpeed:0.002 });
 
 // -- SECTION 8: Blue giant & ice worlds (z: -20000 to -23000)
 addStar({ x:150, y:60, z:-20800, radius:55, color:0x4477ff, glowColor:'rgba(80,140,255,0.35)', glowColor2:'rgba(40,100,255,0.08)', intensity:2.5, lightRange:900 });
-
 addPlanet({ x:-300, y:-80, z:-21600, radius:45, color:0xaaccee, emissive:0x223344, bands:6, variation:0.3, atmColor:'rgba(160,200,240,1)', rotSpeed:0.0015 });
-
 addPlanet({ x:350, y:100, z:-22400, radius:38, color:0xbbddff, emissive:0x112244, bands:4, variation:0.25, atmColor:'rgba(180,210,255,1)', rings:true, ringColor:0x99bbdd, ringTilt:1.1, rotSpeed:0.002 });
-
 addBinary({ x:-100, y:20, z:-23000, radii:[22,18], colors:[0xff5555, 0x55aaff], orbitRadius:60, orbitSpeed:0.004 });
 
 // -- SECTION 9: Massive nebula passage & exotic planets (z: -23000 to -27000)
 addPlanet({ x:400, y:-50, z:-23800, radius:110, color:0xdd7733, emissive:0x442211, bands:18, variation:0.7, storms:true, atmColor:'rgba(230,140,70,1)', atmScale:3.2, rings:true, ringColor:0xddaa66, rings2:true, ring2Color:0xbb8844, ringTilt:1.15, ring2Tilt:0.7, ring2Inner:2.6, ring2Outer:3.5, rotSpeed:0.004 });
-
 addStarCluster(0, 0, -24800, 800, 300, 0.35);
-
 addPulsar({ x:250, y:-70, z:-25500, radius:18, hue:0.33 });
-
 addPlanet({ x:-350, y:90, z:-26200, radius:60, color:0x995522, emissive:0x221100, bands:10, variation:0.55, atmColor:'rgba(170,100,50,1)', rotSpeed:0.0025 });
-
 addBlackHole({ x:180, y:-40, z:-27000, radius:35, hue:0.55, glowColor:'rgba(60,200,180,1)' });
 
-// -- SECTION 10: Grand finale — supermassive & approach to loop (z: -27000 to -32000)
+// -- SECTION 10: Grand finale (z: -27000 to -32000)
 addStar({ x:-250, y:80, z:-27800, radius:40, color:0xffcc00, glowColor:'rgba(255,220,50,0.35)', glowColor2:'rgba(255,180,20,0.08)', intensity:2, lightRange:700 });
-
 addPlanet({ x:300, y:-30, z:-28600, radius:75, color:0x553388, emissive:0x220044, bands:13, variation:0.6, storms:true, atmColor:'rgba(120,70,200,1)', rings:true, ringColor:0x7755bb, ringTilt:1.35, rotSpeed:0.003 });
-
 addStarCluster(-200, -60, -29400, 600, 250, 0.75);
-
 addPlanet({ x:200, y:100, z:-30200, radius:50, color:0x228866, emissive:0x113322, bands:7, variation:0.45, atmColor:'rgba(50,160,120,1)', rotSpeed:0.002 });
-
 addBlackHole({ x:0, y:0, z:-31200, radius:70, hue:0.85, glowColor:'rgba(180,50,240,1)' });
 
 // ==========================================
@@ -540,7 +778,8 @@ const nebColors = [
   'rgba(40,100,180,1)', 'rgba(100,160,50,1)', 'rgba(180,40,120,1)',
 ];
 
-for(let i=0; i<120; i++){
+const nebCount = isMobile ? 60 : 120;
+for(let i=0; i<nebCount; i++){
   const z = -300 - Math.random()*TOTAL_DEPTH;
   const x = (Math.random()-0.5)*4000;
   const y = (Math.random()-0.5)*2500;
@@ -552,44 +791,288 @@ for(let i=0; i<120; i++){
 // ==========================================
 //  FRACTAL DUST SPIRALS
 // ==========================================
-for(let i=0; i<20; i++){
-  const count=180;
+const dustCount = isMobile ? 10 : 20;
+const dustParts = isMobile ? 90 : 180;
+for(let i=0; i<dustCount; i++){
   const geo=new THREE.BufferGeometry();
-  const pos=new Float32Array(count*3);
-  const baseZ = -400-i*1500;
+  const pos=new Float32Array(dustParts*3);
+  const baseZ = -400-i*1500*(20/dustCount);
   const spread = 120+Math.random()*200;
   const turns = 3+Math.random()*5;
-  for(let j=0;j<count;j++){
-    const angle=(j/count)*Math.PI*2*turns;
-    const r=spread*(0.2+(j/count)*0.8);
+  for(let j=0;j<dustParts;j++){
+    const angle=(j/dustParts)*Math.PI*2*turns;
+    const r=spread*(0.2+(j/dustParts)*0.8);
     pos[j*3]  =Math.cos(angle)*r;
     pos[j*3+1]=Math.sin(angle)*r;
-    pos[j*3+2]=baseZ-(j/count)*500;
+    pos[j*3+2]=baseZ-(j/dustParts)*500;
   }
   geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
-  const hue = Math.random();
-  const mat=new THREE.PointsMaterial({ size:1.8, color:hsl(hue,0.5,0.5), transparent:true, opacity:0.12, blending:THREE.AdditiveBlending, depthWrite:false });
+  const h = Math.random();
+  const mat=new THREE.PointsMaterial({ size:1.8, color:hsl(h,0.5,0.5), transparent:true, opacity:0.12, blending:THREE.AdditiveBlending, depthWrite:false });
   scene.add(new THREE.Points(geo, mat));
 }
 
 // ==========================================
 //  LIGHTING
 // ==========================================
-scene.add(new THREE.AmbientLight(0x181830, 0.5));
+const ambientLight = new THREE.AmbientLight(0x181830, 0.5);
+scene.add(ambientLight);
 const sunDir = new THREE.DirectionalLight(0xffeedd, 0.8);
 sunDir.position.set(400, 300, 200);
 scene.add(sunDir);
 
 // ==========================================
-//  CAMERA & MOUSE
+//  INPUT — Touch + Mouse + DeviceOrientation
 // ==========================================
 let cameraZ = 200;
-let mouseX = 0, mouseY = 0;
+let inputX = 0, inputY = 0;
+let smoothInputX = 0, smoothInputY = 0;
 
-document.addEventListener('mousemove', e => {
-  mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
-  mouseY = (e.clientY / window.innerHeight - 0.5) * 2;
+if (isMobile) {
+  document.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    inputX = (t.clientX / window.innerWidth - 0.5) * 2;
+    inputY = (t.clientY / window.innerHeight - 0.5) * 2;
+  }, { passive: true });
+
+  // Device orientation for gentle parallax
+  function initOrientation() {
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.gamma !== null && e.beta !== null) {
+        inputX = Math.max(-2, Math.min(2, e.gamma / 45));
+        inputY = Math.max(-2, Math.min(2, (e.beta - 45) / 45));
+      }
+    }, { passive: true });
+  }
+
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    document.addEventListener('touchstart', function reqPerm() {
+      DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') initOrientation(); });
+      document.removeEventListener('touchstart', reqPerm);
+    }, { once: true });
+  } else {
+    initOrientation();
+  }
+} else {
+  document.body.style.cursor = 'none';
+  document.addEventListener('mousemove', e => {
+    inputX = (e.clientX / window.innerWidth - 0.5) * 2;
+    inputY = (e.clientY / window.innerHeight - 0.5) * 2;
+  });
+}
+
+// ==========================================
+//  SLEEP MODE — Scientific sleep induction
+// ==========================================
+// Based on:
+// - Binaural beats: delta 0.5-4Hz, theta 4-8Hz (Wahbeh et al., 2007)
+// - Brown noise: 1/f^2 spectrum improves deep sleep (Zhou et al., 2012)
+// - 4-7-8 breathing: parasympathetic activation (Weil, 2015)
+// - Progressive dimming: melatonin-friendly (Harvard Health)
+// - Slow oscillatory motion: ~0.25Hz rocking (Bayer et al., 2011)
+
+let sleepMode = false;
+let sleepStartTime = 0;
+const SLEEP_DURATION = 20 * 60; // 20 minutes full progression (seconds)
+
+// Audio
+let audioCtx = null;
+let audioNodes = null;
+
+function initSleepAudio() {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  const master = audioCtx.createGain();
+  master.gain.value = 0;
+  master.connect(audioCtx.destination);
+
+  // Stereo merger for binaural beats
+  const merger = audioCtx.createChannelMerger(2);
+  merger.connect(master);
+
+  // Left oscillator — base frequency
+  const oscL = audioCtx.createOscillator();
+  oscL.type = 'sine';
+  oscL.frequency.value = 120;
+  const gainL = audioCtx.createGain();
+  gainL.gain.value = 0.07;
+  oscL.connect(gainL);
+  gainL.connect(merger, 0, 0);
+
+  // Right oscillator — base + beat offset (starts theta ~6Hz, progresses to delta ~2Hz)
+  const oscR = audioCtx.createOscillator();
+  oscR.type = 'sine';
+  oscR.frequency.value = 126; // 120 + 6Hz theta
+  const gainR = audioCtx.createGain();
+  gainR.gain.value = 0.07;
+  oscR.connect(gainR);
+  gainR.connect(merger, 0, 1);
+
+  oscL.start();
+  oscR.start();
+
+  // Brown noise — deep, warm, sleep-promoting
+  const bufLen = audioCtx.sampleRate * 4;
+  const noiseBuf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < bufLen; i++) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.02 * white) / 1.02;
+    data[i] = last * 3.5;
+  }
+
+  const noiseSrc = audioCtx.createBufferSource();
+  noiseSrc.buffer = noiseBuf;
+  noiseSrc.loop = true;
+
+  const noiseFilter = audioCtx.createBiquadFilter();
+  noiseFilter.type = 'lowpass';
+  noiseFilter.frequency.value = 500;
+
+  const noiseGain = audioCtx.createGain();
+  noiseGain.gain.value = 0.12;
+
+  noiseSrc.connect(noiseFilter);
+  noiseFilter.connect(noiseGain);
+  noiseGain.connect(master);
+  noiseSrc.start();
+
+  // Fade in gently over 8 seconds
+  master.gain.linearRampToValueAtTime(0.55, audioCtx.currentTime + 8);
+
+  audioNodes = { master, oscL, oscR, noiseGain, noiseFilter };
+}
+
+function updateSleepAudio(progress) {
+  if (!audioNodes) return;
+  // Shift binaural offset: 6Hz (theta) → 1.5Hz (deep delta)
+  const offset = 6 - progress * 4.5;
+  audioNodes.oscR.frequency.value = 120 + Math.max(1.5, offset);
+
+  // Deepen noise filter over time
+  audioNodes.noiseFilter.frequency.value = 500 - progress * 300;
+
+  // Slight volume reduction
+  audioNodes.master.gain.value = Math.max(0.2, 0.55 - progress * 0.25);
+}
+
+function stopSleepAudio() {
+  if (audioNodes) {
+    audioNodes.master.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 2);
+    setTimeout(() => {
+      audioNodes.oscL.stop();
+      audioNodes.oscR.stop();
+      audioCtx.close();
+      audioCtx = null;
+      audioNodes = null;
+    }, 2500);
+  }
+}
+
+// Sleep button
+const sleepBtn = document.getElementById('sleep-btn');
+const warmOverlay = document.getElementById('warm-overlay');
+const overlay = document.getElementById('overlay');
+const breathingGuide = document.getElementById('breathing-guide');
+const breathingRing = breathingGuide.querySelector('.ring');
+const breathingLabel = breathingGuide.querySelector('.label');
+
+sleepBtn.addEventListener('click', () => {
+  sleepMode = !sleepMode;
+  if (sleepMode) {
+    sleepBtn.classList.add('active');
+    sleepStartTime = performance.now() / 1000;
+    initSleepAudio();
+    // Resume audio context if suspended (mobile requirement)
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  } else {
+    sleepBtn.classList.remove('active');
+    stopSleepAudio();
+    // Reset visuals
+    warmOverlay.style.background = 'rgba(255,147,41,0)';
+    overlay.style.background = 'radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.45) 100%)';
+    renderer.toneMappingExposure = 0.85;
+    scene.fog.density = 0.00008;
+    breathingGuide.style.opacity = '0';
+    ambientLight.color.setHex(0x181830);
+  }
 });
+
+// Breathing guide update (4-7-8 technique)
+const BREATH_CYCLE = 19; // 4s inhale + 7s hold + 8s exhale
+function updateBreathingGuide(elapsed, sleepProgress) {
+  if (!sleepMode) return;
+
+  // Fade in breathing guide after 15% sleep progression
+  if (sleepProgress > 0.15 && sleepProgress < 0.85) {
+    const fadeIn = Math.min(1, (sleepProgress - 0.15) / 0.05);
+    breathingGuide.style.opacity = String(fadeIn);
+  } else if (sleepProgress >= 0.85) {
+    const fadeOut = Math.min(1, (sleepProgress - 0.85) / 0.1);
+    breathingGuide.style.opacity = String(1 - fadeOut);
+  }
+
+  const cycleTime = elapsed % BREATH_CYCLE;
+  let scale, text, alpha;
+
+  if (cycleTime < 4) {
+    // INHALE — expand
+    const t = cycleTime / 4;
+    scale = 1.0 + t * 0.6;
+    text = 'inspire';
+    alpha = 0.15 + t * 0.12;
+  } else if (cycleTime < 11) {
+    // HOLD — steady
+    scale = 1.6;
+    text = 'segure';
+    alpha = 0.27;
+  } else {
+    // EXHALE — contract
+    const t = (cycleTime - 11) / 8;
+    scale = 1.6 - t * 0.6;
+    text = 'expire';
+    alpha = 0.27 - t * 0.12;
+  }
+
+  breathingRing.style.transform = `scale(${scale})`;
+  breathingRing.style.borderColor = `rgba(255,200,130,${alpha})`;
+  breathingLabel.textContent = text;
+  breathingLabel.style.color = `rgba(255,200,130,${alpha})`;
+}
+
+// Sleep visual progression
+function updateSleepVisuals(sleepProgress) {
+  if (!sleepMode) return 1.0;
+
+  // Progressive dimming — simulate sunset
+  const dimAmount = sleepProgress * 0.5;
+  overlay.style.background = `radial-gradient(ellipse at center, transparent ${40 - sleepProgress*15}%, rgba(0,0,0,${0.45 + dimAmount}) 100%)`;
+
+  // Warm color shift — protect melatonin
+  const warmAlpha = Math.min(0.12, sleepProgress * 0.15);
+  warmOverlay.style.background = `rgba(255,147,41,${warmAlpha})`;
+
+  // Tone mapping exposure dims over time
+  renderer.toneMappingExposure = 0.85 - sleepProgress * 0.45;
+
+  // Fog gets denser — distant objects fade
+  scene.fog.density = 0.00008 + sleepProgress * 0.00025;
+
+  // Ambient light shifts from cool blue to warm amber
+  const r = (0x18 + sleepProgress * (0x30 - 0x18)) / 255;
+  const g = (0x18 + sleepProgress * (0x18 - 0x18)) / 255;
+  const b = (0x30 - sleepProgress * (0x30 - 0x10)) / 255;
+  ambientLight.color.setRGB(r, g, b);
+
+  // Speed decay — movement becomes slow and cradle-like
+  const speedDecay = 1.0 - sleepProgress * 0.7; // 1.0 → 0.3
+  TRAVEL_SPEED = BASE_SPEED * speedMultiplier * Math.max(0.15, speedDecay);
+
+  // Sway dampening — calmer motion over time
+  const swayDamp = 1.0 - sleepProgress * 0.65; // 1.0 → 0.35
+  return Math.max(0.2, swayDamp);
+}
 
 // ==========================================
 //  RENDER LOOP
@@ -600,40 +1083,124 @@ function animate() {
   requestAnimationFrame(animate);
   const elapsed = clock.getElapsedTime();
 
+  // Sleep mode progression (0 → 1 over SLEEP_DURATION)
+  let sleepProgress = 0;
+  let swayDamp = 1.0;
+  if (sleepMode) {
+    const sleepElapsed = performance.now() / 1000 - sleepStartTime;
+    sleepProgress = Math.min(1, sleepElapsed / SLEEP_DURATION);
+    swayDamp = updateSleepVisuals(sleepProgress);
+    updateBreathingGuide(elapsed, sleepProgress);
+    updateSleepAudio(sleepProgress);
+  }
+
+  // Camera movement
   cameraZ -= TRAVEL_SPEED;
   if (cameraZ < -TOTAL_DEPTH - 400) cameraZ = 200;
 
-  const swayX = Math.sin(elapsed*0.13)*35 + mouseX*50;
-  const swayY = Math.cos(elapsed*0.10)*22 + mouseY*30;
+  // Smooth input interpolation
+  smoothInputX += (inputX - smoothInputX) * 0.04;
+  smoothInputY += (inputY - smoothInputY) * 0.04;
+
+  // Sway frequencies slow down in sleep mode (cradle-like ~0.25Hz)
+  const swayFreqX = sleepMode ? 0.13 - sleepProgress * 0.09 : 0.13; // 0.13 → 0.04
+  const swayFreqY = sleepMode ? 0.10 - sleepProgress * 0.07 : 0.10; // 0.10 → 0.03
+
+  const swayX = Math.sin(elapsed * swayFreqX) * 35 * swayDamp + smoothInputX * 50 * swayDamp;
+  const swayY = Math.cos(elapsed * swayFreqY) * 22 * swayDamp + smoothInputY * 30 * swayDamp;
 
   camera.position.set(swayX, swayY, cameraZ);
   camera.lookAt(
-    Math.sin(elapsed*0.07)*18,
-    Math.cos(elapsed*0.05)*12,
+    Math.sin(elapsed * 0.07) * 18 * swayDamp,
+    Math.cos(elapsed * 0.05) * 12 * swayDamp,
     cameraZ - 500
   );
 
-  // Update bodies
+  // ==========================================
+  //  SPACESHIP UPDATE
+  // ==========================================
+  // Target position: ahead and below camera
+  shipTargetX = swayX + Math.sin(elapsed * 0.17) * 2 * swayDamp;
+  shipTargetY = swayY - 6 + Math.cos(elapsed * 0.12) * 1.2 * swayDamp;
+  shipTargetZ = cameraZ - 28;
+
+  // Smooth lerp for floating feel
+  const lerpFactor = 0.025;
+  shipCurrentX += (shipTargetX - shipCurrentX) * lerpFactor;
+  shipCurrentY += (shipTargetY - shipCurrentY) * lerpFactor;
+  shipCurrentZ += (shipTargetZ - shipCurrentZ) * 0.06;
+
+  spaceship.position.set(shipCurrentX, shipCurrentY, shipCurrentZ);
+
+  // Banking and gentle pitch
+  const bankAngle = -Math.sin(elapsed * swayFreqX) * 0.12 * swayDamp;
+  const pitchAngle = Math.sin(elapsed * 0.08) * 0.04 * swayDamp;
+
+  spaceship.rotation.set(pitchAngle, Math.PI, bankAngle);
+
+  // Pulse engine glow
+  spaceship.children.forEach(child => {
+    if (child.userData && child.userData.engineGlow) {
+      const pulse = 0.45 + Math.sin(elapsed * 3.5) * 0.12;
+      child.scale.setScalar(pulse);
+      child.material.opacity = 0.55 + Math.sin(elapsed * 4.2) * 0.15;
+      // In sleep mode, engine glow shifts to warm amber
+      if (sleepMode && sleepProgress > 0.3) {
+        child.material.color = new THREE.Color().setHSL(
+          0.12 - sleepProgress * 0.06, 0.7, 0.6
+        );
+      }
+    }
+  });
+
+  // Engine trails
+  const shipWorld = spaceship.position;
+  const trailOffsetScale = 1.6;
+  updateTrail(trailLeft,
+    shipWorld.x - 0.55 * trailOffsetScale,
+    shipWorld.y - 0.04 * trailOffsetScale,
+    shipWorld.z + 1.2 * trailOffsetScale
+  );
+  updateTrail(trailRight,
+    shipWorld.x + 0.55 * trailOffsetScale,
+    shipWorld.y - 0.04 * trailOffsetScale,
+    shipWorld.z + 1.2 * trailOffsetScale
+  );
+
+  // In sleep mode, trail becomes warmer and subtler
+  if (sleepMode) {
+    const warmHue = new THREE.Color().setHSL(0.15, 0.5, 0.6);
+    const trailOpacity = 0.3 - sleepProgress * 0.15;
+    trailLeft.mesh.material.color.lerp(warmHue, 0.01);
+    trailRight.mesh.material.color.lerp(warmHue, 0.01);
+    trailLeft.mesh.material.opacity = trailOpacity;
+    trailRight.mesh.material.opacity = trailOpacity;
+  }
+
+  // ==========================================
+  //  UPDATE CELESTIAL BODIES
+  // ==========================================
   bodies.forEach(b => {
     if(b.type==='planet'){
       b.mesh.rotation.y += b.def.rotSpeed || 0.002;
     }
     if(b.type==='blackhole'){
-      // Spin accretion disks
       b.group.children.forEach((child, idx) => {
         if(idx > 0 && child.isMesh) child.rotation.z += 0.004*(idx);
       });
       if(b.light) b.light.intensity = 3 + Math.sin(elapsed*2.5)*1.2;
     }
     if(b.type==='pulsar'){
-      b.mesh.rotation.y += 0.05;
-      // Pulse jets
+      // In sleep mode, pulsars slow down (reduce stimulation)
+      const pulsarSpeed = sleepMode ? 0.05 * (1 - sleepProgress * 0.7) : 0.05;
+      b.mesh.rotation.y += pulsarSpeed;
+      const pulseFreq = sleepMode ? 8 * (1 - sleepProgress * 0.6) : 8;
       b.group.children.forEach(child => {
         if(child.isMesh && child !== b.mesh){
-          child.material.opacity = 0.06 + Math.sin(elapsed*8)*0.06;
+          child.material.opacity = 0.06 + Math.sin(elapsed*pulseFreq)*0.06;
         }
       });
-      if(b.light) b.light.intensity = 2 + Math.sin(elapsed*8)*1.5;
+      if(b.light) b.light.intensity = 2 + Math.sin(elapsed*pulseFreq)*1.5;
     }
     if(b.type==='binary'){
       const orbitR = b.def.orbitRadius || 80;
